@@ -10,6 +10,8 @@ import com.innowise.orderservice.entity.Item;
 import com.innowise.orderservice.entity.Order;
 import com.innowise.orderservice.entity.OrderItem;
 import com.innowise.orderservice.entity.Status;
+import com.innowise.orderservice.exception.InvalidOrderStateException;
+import com.innowise.orderservice.exception.ResourceNotFoundException;
 import com.innowise.orderservice.mapper.OrderMapper;
 import com.innowise.orderservice.repository.ItemRepository;
 import com.innowise.orderservice.repository.OrderRepository;
@@ -25,9 +27,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -65,8 +71,7 @@ public class OrderService {
         Order order = new Order();
         order.setUserId(request.userId());
         order.setStatus(Status.CREATED);
-        applyItemsAndTotalPrice(order, request.items(), itemsById);
-
+        syncOrderItems(order, request.items(), itemsById);
         Order savedOrder = orderRepository.save(order);
         log.info("Order created with id={}, totalPrice={}", savedOrder.getId(), savedOrder.getTotalPrice());
         return toAggregatedResponse(savedOrder);
@@ -78,7 +83,7 @@ public class OrderService {
                 orderRepository.findByIdWithItems(id)
                         .orElseThrow(() -> {
                             log.warn("Order not found with id={}", id);
-                            return new IllegalArgumentException("Order not found with id: " + id);
+                            return new ResourceNotFoundException(   "Order not found with id: " + id);
                         })
         );
         return toAggregatedResponse(order);
@@ -119,20 +124,29 @@ public class OrderService {
     @Transactional
     public OrderResponseDto updateOrder(Long id, OrderUpdateRequestDto request) {
         log.info("Updating order id={}, newStatus={}", id, request.status());
+
         Order order = orderRepository.findByIdWithItems(id)
                 .orElseThrow(() -> {
                     log.warn("Cannot update order: not found with id={}", id);
-                    return new IllegalArgumentException("Order not found with id: " + id);
+                    return new ResourceNotFoundException("Order not found with id: " + id);
                 });
 
-        Map<Long, Item> itemsById = loadAndValidateItems(request.items());
+        validateOrderUpdate(order, request);
 
-        order.setStatus(request.status());
-        order.getOrderItems().clear();
-        applyItemsAndTotalPrice(order, request.items(), itemsById);
+        if (request.status() != null && order.getStatus() != request.status()) {
+            log.info("Changing order id={} status from {} to {}", id, order.getStatus(), request.status());
+            order.setStatus(request.status());
+        }
+
+        if (request.items() != null) {
+            Map<Long, Item> itemsById = loadAndValidateItems(request.items());
+            syncOrderItems(order, request.items(), itemsById);
+        }
 
         Order updatedOrder = orderRepository.save(order);
-        log.info("Order updated with id={}, totalPrice={}", updatedOrder.getId(), updatedOrder.getTotalPrice());
+        log.info("Order updated with id={}, status={}, totalPrice={}",
+                updatedOrder.getId(), updatedOrder.getStatus(), updatedOrder.getTotalPrice());
+
         return toAggregatedResponse(updatedOrder);
     }
 
@@ -142,7 +156,7 @@ public class OrderService {
         Order order = orderRepository.findById(id)
                 .orElseThrow(() -> {
                     log.warn("Cannot delete order: not found with id={}", id);
-                    return new IllegalArgumentException("Order not found with id: " + id);
+                    return new ResourceNotFoundException("Order not found with id: " + id);
                 });
         orderRepository.delete(order);
         log.info("Order soft deleted with id={}", id);
@@ -163,34 +177,10 @@ public class OrderService {
 
         if (!missingIds.isEmpty()) {
             log.warn("Items not found in catalog: ids={}", missingIds);
-            throw new IllegalArgumentException("Items not found with ids: " + missingIds);
+            throw new ResourceNotFoundException("Items not found with ids: " + missingIds);
         }
 
         return itemsById;
-    }
-
-    private void applyItemsAndTotalPrice(
-            Order order,
-            List<OrderItemRequestDto> requestedItems,
-            Map<Long, Item> itemsById
-    ) {
-        BigDecimal totalPrice = BigDecimal.ZERO;
-
-        for (OrderItemRequestDto itemRequest : requestedItems) {
-            Item item = itemsById.get(itemRequest.itemId());
-
-            OrderItem orderItem = new OrderItem();
-            orderItem.setOrder(order);
-            orderItem.setItem(item);
-            orderItem.setQuantity(itemRequest.quantity());
-
-            order.getOrderItems().add(orderItem);
-
-            BigDecimal lineTotal = item.getPrice().multiply(BigDecimal.valueOf(itemRequest.quantity()));
-            totalPrice = totalPrice.add(lineTotal);
-        }
-
-        order.setTotalPrice(totalPrice);
     }
 
     private OrderResponseDto toAggregatedResponse(Order order) {
@@ -203,5 +193,55 @@ public class OrderService {
                 userOpt.orElse(null),
                 userOpt.isEmpty()
         );
+    }
+    private void validateOrderUpdate(Order order, OrderUpdateRequestDto request) {
+        if (request.items() != null && order.getStatus() != Status.CREATED) {
+            throw new InvalidOrderStateException(
+                    "Cannot modify items for order id=" + order.getId() + " in status " + order.getStatus()
+            );
+        }
+
+        if (request.status() != null && !order.getStatus().canTransitionTo(request.status())) {
+            throw new InvalidOrderStateException(
+                    "Invalid status transition from " + order.getStatus() + " to " + request.status()
+                            + " for order id=" + order.getId()
+            );
+        }
+    }
+    private void syncOrderItems(Order order,
+                                List<OrderItemRequestDto> requestedItems,
+                                Map<Long, Item> itemsById) {
+        Map<Long, Integer> requestedQuantities = new LinkedHashMap<>();
+        for (OrderItemRequestDto itemRequest : requestedItems) {
+            requestedQuantities.merge(itemRequest.itemId(), itemRequest.quantity(), Integer::sum);
+        }
+
+        Set<Long> keptItemIds = new HashSet<>();
+        Iterator<OrderItem> iterator = order.getOrderItems().iterator();
+        while (iterator.hasNext()) {
+            OrderItem orderItem = iterator.next();
+            Long itemId = orderItem.getItem().getId();
+            Integer newQuantity = requestedQuantities.get(itemId);
+
+            if (newQuantity == null || !keptItemIds.add(itemId)) {
+                iterator.remove();
+            } else if (!newQuantity.equals(orderItem.getQuantity())) {
+                orderItem.setQuantity(newQuantity);
+            }
+        }
+
+        BigDecimal totalPrice = BigDecimal.ZERO;
+        for (Map.Entry<Long, Integer> entry : requestedQuantities.entrySet()) {
+            Item item = itemsById.get(entry.getKey());
+            if (!keptItemIds.contains(entry.getKey())) {
+                OrderItem orderItem = new OrderItem();
+                orderItem.setOrder(order);
+                orderItem.setItem(item);
+                orderItem.setQuantity(entry.getValue());
+                order.getOrderItems().add(orderItem);
+            }
+            totalPrice = totalPrice.add(item.getPrice().multiply(BigDecimal.valueOf(entry.getValue())));
+        }
+        order.setTotalPrice(totalPrice);
     }
 }

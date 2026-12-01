@@ -11,6 +11,11 @@ spring:
     properties:
       hibernate:
         default_batch_fetch_size: 20
+  cache:
+    type: redis
+    redis:
+      time-to-live: 10m
+      cache-null-values: false
   liquibase:
     change-log: classpath:db/changelog/db..changelog-master.yaml
 server:
