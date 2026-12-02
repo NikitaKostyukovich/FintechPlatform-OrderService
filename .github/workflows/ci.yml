@@ -29,7 +29,7 @@ jobs:
       - name: Run tests and package JAR
         env:
           SPRING_PROFILES_ACTIVE: test
-        run: ./mvnw -B clean verify
+        run: bash ./mvnw -B clean verify
 
   docker-check:
     runs-on: ubuntu-latest
@@ -41,7 +41,7 @@ jobs:
 
       - name: Validate docker-compose configuration
         run: |
-          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yaml config -q
 
       - name: Build Docker image
         run: |
