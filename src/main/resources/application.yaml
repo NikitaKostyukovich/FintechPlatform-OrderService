@@ -17,7 +17,7 @@ spring:
       time-to-live: 10m
       cache-null-values: false
   liquibase:
-    change-log: classpath:db/changelog/db..changelog-master.yaml
+    change-log: classpath:db/changelog/db.changelog-master.yaml
 server:
   port: 8083
 
