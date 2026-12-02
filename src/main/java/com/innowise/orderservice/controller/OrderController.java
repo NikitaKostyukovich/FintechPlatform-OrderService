@@ -72,14 +72,12 @@ public class OrderController {
                 ? userId
                 : orderAccess.currentUserId(authentication);
 
-        // endDate включается целиком, до конца суток
         LocalDateTime createdFrom = startDate == null ? null : startDate.atStartOfDay();
         LocalDateTime createdTo = endDate == null ? null : endDate.atTime(LocalTime.MAX);
 
         return ResponseEntity.ok(orderService.getOrders(effectiveUserId, status, createdFrom, createdTo, pageable));
     }
 
-    /** Только ADMIN. */
     @GetMapping("/user/{userId}")
     @PreAuthorize("@orderAccess.isAdmin(authentication)")
     public ResponseEntity<Page<OrderResponseDto>> getOrdersByUserId(
@@ -89,7 +87,6 @@ public class OrderController {
         return ResponseEntity.ok(orderService.getOrdersByUserId(userId, pageable));
     }
 
-    /** Только ADMIN. */
     @PutMapping("/{id}")
     @PreAuthorize("@orderAccess.isAdmin(authentication)")
     public ResponseEntity<OrderResponseDto> updateOrder(
