@@ -31,8 +31,8 @@
         <spring-cloud.version>2026.0.0-SNAPSHOT</spring-cloud.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <wiremock.version>3.13.2</wiremock.version>
-        <sonar.organization>NikitaKostyukovich</sonar.organization>
-        <sonar.projectKey>FintechPlatform-OrderService</sonar.projectKey>
+        <sonar.organization>nikitakostyukovich</sonar.organization>
+        <sonar.projectKey>NikitaKostyukovich_FintechPlatform-OrderService</sonar.projectKey>
         <sonar.host.url>https://sonarcloud.io</sonar.host.url>
     </properties>
     <dependencies>
