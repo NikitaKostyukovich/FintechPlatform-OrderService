@@ -4,12 +4,19 @@ import com.innowise.orderservice.config.SecurityConfig;
 import com.innowise.orderservice.dto.order.OrderCreateRequestDto;
 import com.innowise.orderservice.dto.order.OrderUpdateRequestDto;
 import com.innowise.orderservice.entity.Status;
+import com.innowise.orderservice.exception.OrderNotFoundException;
 import com.innowise.orderservice.exception.ResourceNotFoundException;
 import com.innowise.orderservice.security.OrderAccess;
 import com.innowise.orderservice.service.OrderService;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.UUID;
+import java.util.stream.Stream;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -108,6 +115,27 @@ class OrderControllerTest {
                                 """))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Invalid status transition"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("orderReadErrors")
+    void orderReadReturnsExpectedErrorResponse(RuntimeException failure, int expectedStatus) throws Exception {
+        allowAdmin();
+        when(orderService.getOrderById(5L)).thenThrow(failure);
+
+        mockMvc.perform(get(BASE_URL + "/5").with(adminJwt()))
+                .andExpect(status().is(expectedStatus))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(expectedStatus))
+                .andExpect(jsonPath("$.message").value(failure.getMessage()));
+    }
+
+    static Stream<Arguments> orderReadErrors() {
+        return Stream.of(
+                Arguments.of(new OrderNotFoundException(
+                        UUID.fromString("00000000-0000-0000-0000-000000000005")), 404),
+                Arguments.of(new IllegalArgumentException("Invalid order filter"), 400),
+                Arguments.of(new IllegalStateException("Order state changed"), 409));
     }
 
     @Test
